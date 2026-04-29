@@ -12,3 +12,8 @@ jwt:
   issuer: quantsaas
   secret: "replace-with-env-secret"
   expires_hours: 168
+engine:
+  enabled: true
+  cron_spec: "*/1 * * * *"
+  bar_interval_seconds: 60
+  seed_bars: true

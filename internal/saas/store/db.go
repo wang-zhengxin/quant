@@ -2,8 +2,10 @@ package store
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	"gorm.io/datatypes"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -81,4 +83,82 @@ func SeedEquitySnapshots(db *gorm.DB, instance StrategyInstance) error {
 		})
 	}
 	return db.Create(&snapshots).Error
+}
+
+func EnsurePortfolioState(db *gorm.DB, instance StrategyInstance) error {
+	portfolio := PortfolioState{
+		ID:            fmt.Sprintf("portfolio-%s", instance.ID),
+		InstanceID:    instance.ID,
+		USDTBalance:   instance.AvailableFunds,
+		FloatBTC:      instance.ActivePosition,
+		ColdSealedBTC: instance.SealedAssets,
+		TotalEquity:   instance.TotalAssets,
+	}
+	return db.FirstOrCreate(&portfolio, PortfolioState{InstanceID: instance.ID}).Error
+}
+
+func EnsureRuntimeState(db *gorm.DB, instanceID string) error {
+	runtime := StrategyRuntimeState{
+		ID:         fmt.Sprintf("runtime-%s", instanceID),
+		InstanceID: instanceID,
+		State:      datatypes.JSON([]byte(`{}`)),
+	}
+	return db.FirstOrCreate(&runtime, StrategyRuntimeState{InstanceID: instanceID}).Error
+}
+
+func SeedKLines(db *gorm.DB, symbol, interval string, count int) error {
+	if count <= 0 {
+		return nil
+	}
+	var existing int64
+	if err := db.Model(&KLine{}).Where("symbol = ? AND interval = ?", symbol, interval).Count(&existing).Error; err != nil {
+		return err
+	}
+	if existing > 0 {
+		return nil
+	}
+
+	basePrice := seedBasePrice(symbol)
+	baseTime := time.Now().UTC().Truncate(time.Minute).Add(-time.Duration(count+1) * time.Minute)
+	klines := make([]KLine, 0, count)
+	for i := 0; i < count; i++ {
+		openTime := baseTime.Add(time.Duration(i) * time.Minute)
+		trend := 1 + float64(i)*0.001
+		wave := float64((i%7)-3) * 0.0007
+		closePrice := basePrice * (trend + wave)
+		openPrice := closePrice * (1 - 0.0008)
+		high := closePrice * 1.0015
+		low := openPrice * 0.9985
+		klines = append(klines, KLine{
+			ID:        fmt.Sprintf("kline-%s-%s-%03d", normalizeSymbolID(symbol), interval, i),
+			Symbol:    symbol,
+			Interval:  interval,
+			OpenTime:  openTime,
+			CloseTime: openTime.Add(time.Minute),
+			Open:      openPrice,
+			High:      high,
+			Low:       low,
+			Close:     closePrice,
+			Volume:    100 + float64(i),
+		})
+	}
+	return db.Create(&klines).Error
+}
+
+func seedBasePrice(symbol string) float64 {
+	switch strings.ToUpper(symbol) {
+	case "BTC/USDT", "BTCUSDT":
+		return 65000
+	case "ETH/USDT", "ETHUSDT":
+		return 3200
+	case "SOL/USDT", "SOLUSDT":
+		return 150
+	default:
+		return 100
+	}
+}
+
+func normalizeSymbolID(symbol string) string {
+	replacer := strings.NewReplacer("/", "-", "_", "-", " ", "-")
+	return strings.ToLower(replacer.Replace(symbol))
 }

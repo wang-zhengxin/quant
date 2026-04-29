@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 )
@@ -13,6 +14,7 @@ type Config struct {
 	Database DatabaseConfig `yaml:"database"`
 	Redis    RedisConfig    `yaml:"redis"`
 	JWT      JWTConfig      `yaml:"jwt"`
+	Engine   EngineConfig   `yaml:"engine"`
 }
 
 type ServerConfig struct {
@@ -34,6 +36,13 @@ type JWTConfig struct {
 	Issuer       string `yaml:"issuer"`
 	Secret       string `yaml:"secret"`
 	ExpiresHours int    `yaml:"expires_hours"`
+}
+
+type EngineConfig struct {
+	Enabled            bool   `yaml:"enabled"`
+	CronSpec           string `yaml:"cron_spec"`
+	BarIntervalSeconds int    `yaml:"bar_interval_seconds"`
+	SeedBars           bool   `yaml:"seed_bars"`
 }
 
 func Load(path string) (*Config, error) {
@@ -58,6 +67,7 @@ func defaultConfig() *Config {
 		AppRole: "dev",
 		Server:  ServerConfig{Host: "127.0.0.1", Port: 8080},
 		JWT:     JWTConfig{Issuer: "quantsaas", ExpiresHours: 168},
+		Engine:  EngineConfig{Enabled: true, CronSpec: "*/1 * * * *", BarIntervalSeconds: 60, SeedBars: true},
 	}
 }
 
@@ -73,6 +83,11 @@ func applyEnv(cfg *Config) {
 	}
 	if value := os.Getenv("QUANTSAAS_JWT_SECRET"); value != "" {
 		cfg.JWT.Secret = value
+	}
+	if value := os.Getenv("QUANTSAAS_ENGINE_ENABLED"); value != "" {
+		if parsed, err := strconv.ParseBool(value); err == nil {
+			cfg.Engine.Enabled = parsed
+		}
 	}
 }
 
@@ -94,6 +109,12 @@ func (c *Config) Validate() error {
 	}
 	if c.JWT.ExpiresHours <= 0 {
 		return fmt.Errorf("jwt.expires_hours must be positive")
+	}
+	if c.Engine.CronSpec == "" {
+		return fmt.Errorf("engine.cron_spec is required")
+	}
+	if c.Engine.BarIntervalSeconds <= 0 {
+		return fmt.Errorf("engine.bar_interval_seconds must be positive")
 	}
 	return nil
 }

@@ -65,6 +65,14 @@ func (s *Server) createInstance(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "创建实例失败"})
 		return
 	}
+	if err := store.EnsurePortfolioState(s.db, instance); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化组合状态失败"})
+		return
+	}
+	if err := store.EnsureRuntimeState(s.db, instance.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化运行状态失败"})
+		return
+	}
 	if err := store.SeedEquitySnapshots(s.db, instance); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化净值曲线失败"})
 		return
@@ -73,7 +81,28 @@ func (s *Server) createInstance(c *gin.Context) {
 }
 
 func (s *Server) startInstance(c *gin.Context) {
-	s.updateInstanceStatus(c, "running")
+	instance, ok := s.findOwnedInstance(c)
+	if !ok {
+		return
+	}
+	if err := store.EnsurePortfolioState(s.db, instance); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化组合状态失败"})
+		return
+	}
+	if err := store.EnsureRuntimeState(s.db, instance.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化运行状态失败"})
+		return
+	}
+	if err := store.SeedKLines(s.db, instance.Symbol, store.IntervalOneMinute, 60); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化行情数据失败"})
+		return
+	}
+	instance.Status = "running"
+	if err := s.db.Save(&instance).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "更新实例状态失败"})
+		return
+	}
+	c.JSON(http.StatusOK, toInstanceDTO(instance))
 }
 
 func (s *Server) stopInstance(c *gin.Context) {
@@ -100,6 +129,21 @@ func (s *Server) deleteInstance(c *gin.Context) {
 	}
 	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("instance_id = ?", instance.ID).Delete(&store.EquitySnapshot{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("instance_id = ?", instance.ID).Delete(&store.PortfolioState{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("instance_id = ?", instance.ID).Delete(&store.StrategyRuntimeState{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("instance_id = ?", instance.ID).Delete(&store.SpotLot{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("instance_id = ?", instance.ID).Delete(&store.SpotExecution{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("instance_id = ?", instance.ID).Delete(&store.TradeRecord{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Delete(&instance).Error; err != nil {

@@ -7,6 +7,18 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	IntervalOneMinute = "1m"
+
+	LotTypeDeadStack  = "dead_stack"
+	LotTypeFloating   = "floating"
+	LotTypeColdSealed = "cold_sealed"
+
+	ExecutionStatusPending = "pending"
+	ExecutionStatusFilled  = "filled"
+	ExecutionStatusFailed  = "failed"
+)
+
 type User struct {
 	ID           string `gorm:"primaryKey;size:64"`
 	Email        string `gorm:"uniqueIndex;not null;size:255"`
@@ -57,6 +69,77 @@ type EquitySnapshot struct {
 	TotalAssets      float64
 	PassiveBenchmark float64
 	CreatedAt        time.Time
+}
+
+type KLine struct {
+	ID        string    `gorm:"primaryKey;size:64"`
+	Symbol    string    `gorm:"uniqueIndex:idx_kline_symbol_interval_open;not null;size:32"`
+	Interval  string    `gorm:"uniqueIndex:idx_kline_symbol_interval_open;not null;size:16"`
+	OpenTime  time.Time `gorm:"uniqueIndex:idx_kline_symbol_interval_open;not null"`
+	CloseTime time.Time `gorm:"not null"`
+	Open      float64
+	High      float64
+	Low       float64
+	Close     float64
+	Volume    float64
+	CreatedAt time.Time
+}
+
+type PortfolioState struct {
+	ID                   string `gorm:"primaryKey;size:64"`
+	InstanceID           string `gorm:"uniqueIndex;not null;size:64"`
+	USDTBalance          float64
+	DeadBTC              float64
+	FloatBTC             float64
+	ColdSealedBTC        float64
+	TotalEquity          float64
+	LastProcessedBarTime time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+type StrategyRuntimeState struct {
+	ID         string         `gorm:"primaryKey;size:64"`
+	InstanceID string         `gorm:"uniqueIndex;not null;size:64"`
+	State      datatypes.JSON `gorm:"type:jsonb"`
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type SpotLot struct {
+	ID         string `gorm:"primaryKey;size:64"`
+	InstanceID string `gorm:"index;not null;size:64"`
+	LotType    string `gorm:"index;not null;size:32"`
+	Quantity   float64
+	CostBasis  float64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type SpotExecution struct {
+	ID         string `gorm:"primaryKey;size:64"`
+	InstanceID string `gorm:"index;not null;size:64"`
+	Status     string `gorm:"index;not null;size:32"`
+	Side       string `gorm:"not null;size:16"`
+	Symbol     string `gorm:"not null;size:32"`
+	Quantity   float64
+	Price      float64
+	Reason     string `gorm:"not null;size:160"`
+	BarTime    time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type TradeRecord struct {
+	ID         string `gorm:"primaryKey;size:64"`
+	InstanceID string `gorm:"index;not null;size:64"`
+	Side       string `gorm:"not null;size:16"`
+	Symbol     string `gorm:"not null;size:32"`
+	Quantity   float64
+	Price      float64
+	Fee        float64
+	ExecutedAt time.Time
+	CreatedAt  time.Time
 }
 
 type SystemRuntime struct {
@@ -123,6 +206,12 @@ func AutoMigrate(db *gorm.DB) error {
 		&StrategyTemplate{},
 		&StrategyInstance{},
 		&EquitySnapshot{},
+		&KLine{},
+		&PortfolioState{},
+		&StrategyRuntimeState{},
+		&SpotLot{},
+		&SpotExecution{},
+		&TradeRecord{},
 		&SystemRuntime{},
 		&EvolutionTask{},
 		&GeneRecord{},

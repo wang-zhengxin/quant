@@ -2,9 +2,9 @@
 
 中文 | [English](#english)
 
-QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当前仓库包含 Go SaaS 后端 Stage 1 和 React Web 前端，目标是通过 SaaS 控制面、策略实例管理、参数优化实验室、回测分析和本地执行端架构，逐步构建完整的量化交易平台。
+QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当前仓库包含 Go SaaS 后端 Stage 2 和 React Web 前端，目标是通过 SaaS 控制面、策略实例管理、参数优化实验室、回测分析和本地执行端架构，逐步构建完整的量化交易平台。
 
-> 当前后端 Stage 1 重点是让前端脱离 mock 数据，跑通认证、实例管理、Dashboard、参数优化占位接口和回测占位接口；真实策略内核、Cron Tick、WebSocket Hub、LocalAgent 和交易所执行将在后续阶段补齐。
+> 当前后端 Stage 2 已跑通认证、实例管理、Dashboard、参数优化占位接口、回测占位接口、纯策略 `Step()` 内核和 SaaS 侧 Cron Tick；WebSocket Hub、LocalAgent、真实 GA、真实回测和交易所执行将在后续阶段补齐。
 
 ## 技术栈
 
@@ -45,11 +45,15 @@ QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当�
 ├── cmd/
 │   └── saas/                  # SaaS 后端入口
 ├── internal/
+│   ├── quant/
+│   │   ├── market/            # KLine 降级为策略输入
+│   │   └── strategy/          # 纯策略 Step() 内核
 │   └── saas/
 │       ├── api/               # Gin 路由、DTO、handlers、中间件
 │       ├── auth/              # JWT 和密码哈希
 │       ├── cache/             # Redis wrapper
 │       ├── config/            # YAML/env 配置加载
+│       ├── engine/            # Cron scheduler 和实例 tick 编排
 │       ├── logging/           # Zap logger
 │       └── store/             # GORM models、AutoMigrate、seed
 ├── config.example.yaml        # 后端配置模板
@@ -125,6 +129,11 @@ jwt:
   issuer: quantsaas
   secret: "replace-with-env-secret"
   expires_hours: 168
+engine:
+  enabled: true
+  cron_spec: "*/1 * * * *"
+  bar_interval_seconds: 60
+  seed_bars: true
 ```
 
 启动 SaaS 后端：
@@ -235,10 +244,10 @@ find . -name "*.sql"
 ### 已完成
 
 - Stage 1：前端兼容 SaaS API MVP。
+- Stage 2：纯策略内核和 Cron Tick。
 
 ### 下一阶段
 
-- Stage 2：纯策略内核和 Cron Tick。
 - Stage 3：WebSocket Hub 和 LocalAgent。
 - Stage 4：真实 GA 进化与真实回测。
 
@@ -248,9 +257,9 @@ find . -name "*.sql"
 
 [中文](#quantsaas-量化交易系统) | English
 
-QuantSaaS is an intelligent quantitative trading management system for trading investors. This repository currently contains the Stage 1 Go SaaS backend and a React web frontend. The long-term goal is to build a complete quant trading platform with a SaaS control plane, strategy instance management, parameter optimization lab, backtesting, and a local execution agent architecture.
+QuantSaaS is an intelligent quantitative trading management system for trading investors. This repository currently contains the Stage 2 Go SaaS backend and a React web frontend. The long-term goal is to build a complete quant trading platform with a SaaS control plane, strategy instance management, parameter optimization lab, backtesting, and a local execution agent architecture.
 
-> The current backend Stage 1 focuses on replacing frontend mock data with compatible REST APIs for authentication, instance management, dashboard snapshots, optimization placeholders, and backtest placeholders. The real strategy engine, cron ticks, WebSocket hub, LocalAgent, and exchange execution will be implemented in later stages.
+> The current backend Stage 2 supports authentication, instance management, dashboard snapshots, optimization placeholders, backtest placeholders, the pure strategy `Step()` engine, and SaaS-side cron ticks. The WebSocket hub, LocalAgent, real GA, real backtesting, and exchange execution will be implemented in later stages.
 
 ## Tech Stack
 
@@ -291,11 +300,15 @@ QuantSaaS is an intelligent quantitative trading management system for trading i
 ├── cmd/
 │   └── saas/                  # SaaS backend entrypoint
 ├── internal/
+│   ├── quant/
+│   │   ├── market/            # Downgrades KLine data into strategy inputs
+│   │   └── strategy/          # Pure strategy Step() engine
 │   └── saas/
 │       ├── api/               # Gin routes, DTOs, handlers, middleware
 │       ├── auth/              # JWT and password hashing
 │       ├── cache/             # Redis wrapper
 │       ├── config/            # YAML/env config loader
+│       ├── engine/            # Cron scheduler and instance tick orchestration
 │       ├── logging/           # Zap logger
 │       └── store/             # GORM models, AutoMigrate, seed data
 ├── config.example.yaml        # Backend config template
@@ -371,6 +384,11 @@ jwt:
   issuer: quantsaas
   secret: "replace-with-env-secret"
   expires_hours: 168
+engine:
+  enabled: true
+  cron_spec: "*/1 * * * *"
+  bar_interval_seconds: 60
+  seed_bars: true
 ```
 
 Start the SaaS backend:
@@ -481,9 +499,9 @@ Expected results:
 ### Completed
 
 - Stage 1: frontend-compatible SaaS API MVP.
+- Stage 2: pure strategy engine and cron ticks.
 
 ### Next
 
-- Stage 2: pure strategy engine and cron ticks.
 - Stage 3: WebSocket Hub and LocalAgent.
 - Stage 4: real GA evolution and real backtesting.
