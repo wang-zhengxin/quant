@@ -1,0 +1,14 @@
+app_role: dev
+server:
+  host: 127.0.0.1
+  port: 8080
+database:
+  dsn: "host=127.0.0.1 user=quantsaas password=quantsaas dbname=quantsaas port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+redis:
+  addr: 127.0.0.1:6379
+  password: ""
+  db: 0
+jwt:
+  issuer: quantsaas
+  secret: "replace-with-env-secret"
+  expires_hours: 168
