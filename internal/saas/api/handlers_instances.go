@@ -85,23 +85,36 @@ func (s *Server) startInstance(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := store.EnsurePortfolioState(s.db, instance); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化组合状态失败"})
-		return
-	}
-	if err := store.EnsureRuntimeState(s.db, instance.ID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化运行状态失败"})
-		return
-	}
-	if err := store.SeedKLines(s.db, instance.Symbol, store.IntervalOneMinute, 60); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "初始化行情数据失败"})
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := store.LockUserInstances(tx, currentUserID(c)); err != nil {
+			return err
+		}
+		hasOther, err := store.HasOtherRunningInstanceForUser(tx, currentUserID(c), instance.ID)
+		if err != nil {
+			return err
+		}
+		if hasOther {
+			return gorm.ErrDuplicatedKey
+		}
+		if err := store.EnsurePortfolioState(tx, instance); err != nil {
+			return err
+		}
+		if err := store.EnsureRuntimeState(tx, instance.ID); err != nil {
+			return err
+		}
+		if err := store.SeedKLines(tx, instance.Symbol, store.IntervalOneMinute, 60); err != nil {
+			return err
+		}
+		return tx.Model(&store.StrategyInstance{}).Where("id = ? AND user_id = ?", instance.ID, currentUserID(c)).Update("status", "running").Error
+	}); err != nil {
+		if err == gorm.ErrDuplicatedKey {
+			c.JSON(http.StatusConflict, gin.H{"message": "当前阶段每个用户只能运行一个实例"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "启动实例失败"})
 		return
 	}
 	instance.Status = "running"
-	if err := s.db.Save(&instance).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"message": "更新实例状态失败"})
-		return
-	}
 	c.JSON(http.StatusOK, toInstanceDTO(instance))
 }
 

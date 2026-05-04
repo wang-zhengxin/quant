@@ -85,5 +85,31 @@ func (s *Server) systemStatus(c *gin.Context) {
 			return
 		}
 	}
-	c.JSON(http.StatusOK, toSystemStatusDTO(runtime))
+	status := toSystemStatusDTO(runtime)
+	if claims := s.optionalClaims(c); claims != nil {
+		agentRuntime, err := store.GetAgentRuntime(s.db, claims.UserID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"message": "读取系统状态失败"})
+			return
+		}
+		if agentRuntime.UserID != "" {
+			status.APIConfigured = agentRuntime.APIConfigured
+			status.AgentOnline = agentRuntime.AgentOnline
+			status.AgentVersion = agentRuntime.AgentVersion
+			status.LastHeartbeat = agentRuntime.LastHeartbeatAt.Format(time.RFC3339)
+		}
+	}
+	c.JSON(http.StatusOK, status)
+}
+
+func (s *Server) optionalClaims(c *gin.Context) *auth.Claims {
+	header := c.GetHeader("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return nil
+	}
+	claims, err := s.jwtManager.Parse(strings.TrimPrefix(header, "Bearer "))
+	if err != nil {
+		return nil
+	}
+	return claims
 }

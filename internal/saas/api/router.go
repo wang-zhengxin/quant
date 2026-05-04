@@ -10,6 +10,7 @@ import (
 	"quantsaas/internal/saas/auth"
 	"quantsaas/internal/saas/cache"
 	"quantsaas/internal/saas/config"
+	"quantsaas/internal/saas/ws"
 )
 
 type Server struct {
@@ -18,16 +19,20 @@ type Server struct {
 	cache      *cache.Client
 	jwtManager *auth.Manager
 	logger     *zap.Logger
+	hub        *ws.Hub
 }
 
-func NewServer(cfg *config.Config, db *gorm.DB, cacheClient *cache.Client, jwtManager *auth.Manager, logger *zap.Logger) *Server {
-	return &Server{cfg: cfg, db: db, cache: cacheClient, jwtManager: jwtManager, logger: logger}
+func NewServer(cfg *config.Config, db *gorm.DB, cacheClient *cache.Client, jwtManager *auth.Manager, logger *zap.Logger, hub *ws.Hub) *Server {
+	return &Server{cfg: cfg, db: db, cache: cacheClient, jwtManager: jwtManager, logger: logger, hub: hub}
 }
 
 func (s *Server) Router() *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(s.logMiddleware())
+	if s.hub != nil {
+		router.GET("/ws/agent", gin.WrapF(s.hub.HandleConnection))
+	}
 
 	api := router.Group("/api/v1")
 	api.POST("/auth/register", s.register)

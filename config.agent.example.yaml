@@ -1,0 +1,14 @@
+saas:
+  base_url: "http://127.0.0.1:8080"
+  email: "demo@quantsaas.local"
+  password: "demo-password"
+agent:
+  version: "local-agent-sim/0.1.0"
+  heartbeat_interval: "30s"
+  reconnect_min_delay: "1s"
+  reconnect_max_delay: "30s"
+exchange:
+  mode: simulated
+  initial_usdt: 10000
+  initial_btc: 0
+  simulated_price: 65000

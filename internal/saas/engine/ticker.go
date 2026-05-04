@@ -4,24 +4,42 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
+	"quantsaas/internal/protocol/agentws"
 	"quantsaas/internal/quant/market"
 	"quantsaas/internal/quant/strategy"
 	"quantsaas/internal/saas/store"
 )
 
-type Ticker struct {
-	db     *gorm.DB
-	cfg    Config
-	logger *zap.Logger
+type Dispatcher interface {
+	IsOnline(userID string) bool
+	SendToAgent(userID string, cmd agentws.TradeCommand) error
 }
 
-func NewTicker(db *gorm.DB, cfg Config, logger *zap.Logger) *Ticker {
-	return &Ticker{db: db, cfg: cfg.normalized(), logger: logger}
+type Ticker struct {
+	db         *gorm.DB
+	cfg        Config
+	logger     *zap.Logger
+	dispatcher Dispatcher
+}
+
+type pendingDispatch struct {
+	UserID      string
+	ExecutionID string
+	Command     agentws.TradeCommand
+}
+
+func NewTicker(db *gorm.DB, cfg Config, logger *zap.Logger, dispatchers ...Dispatcher) *Ticker {
+	var dispatcher Dispatcher
+	if len(dispatchers) > 0 {
+		dispatcher = dispatchers[0]
+	}
+	return &Ticker{db: db, cfg: cfg.normalized(), logger: logger, dispatcher: dispatcher}
 }
 
 func (t *Ticker) TickAll(ctx context.Context) error {
@@ -71,6 +89,13 @@ func (t *Ticker) TickInstance(ctx context.Context, instanceID string) error {
 	if !portfolio.LastProcessedBarTime.IsZero() && !latest.OpenTime.After(portfolio.LastProcessedBarTime) {
 		return nil
 	}
+	pending, err := store.ListPendingExecutionsForInstance(t.db.WithContext(ctx), instance.ID)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return t.writeAudit(ctx, instance.UserID, "spot_execution_pending_block", map[string]any{"instanceId": instance.ID, "pendingCount": len(pending)})
+	}
 
 	var runtimeState store.StrategyRuntimeState
 	if err := t.db.WithContext(ctx).First(&runtimeState, "instance_id = ?", instance.ID).Error; err != nil {
@@ -84,7 +109,20 @@ func (t *Ticker) TickInstance(ctx context.Context, instanceID string) error {
 	if err != nil {
 		return err
 	}
-	return t.persistOutput(ctx, instance, portfolio, latest, output)
+	if len(output.Intents) > 0 && (t.dispatcher == nil || !t.dispatcher.IsOnline(instance.UserID)) {
+		return t.writeAudit(ctx, instance.UserID, "agent_offline_skip_execution", map[string]any{"instanceId": instance.ID, "barTime": latest.OpenTime})
+	}
+	dispatches, advanced, err := t.persistOutput(ctx, instance, portfolio, latest, output)
+	if err != nil {
+		return err
+	}
+	if err := t.dispatchCommands(ctx, dispatches); err != nil {
+		return err
+	}
+	if !advanced {
+		return t.persistTickState(ctx, instance, portfolio, latest, output)
+	}
+	return nil
 }
 
 func (t *Ticker) latestCompletedKLine(ctx context.Context, symbol string) (store.KLine, error) {
@@ -139,7 +177,55 @@ func (t *Ticker) runStep(instance store.StrategyInstance, portfolio store.Portfo
 	return output, nil
 }
 
-func (t *Ticker) persistOutput(ctx context.Context, instance store.StrategyInstance, portfolio store.PortfolioState, latest store.KLine, output strategy.StrategyOutput) error {
+func (t *Ticker) persistOutput(ctx context.Context, instance store.StrategyInstance, portfolio store.PortfolioState, latest store.KLine, output strategy.StrategyOutput) ([]pendingDispatch, bool, error) {
+	if len(output.Intents) == 0 {
+		return nil, true, t.persistTickState(ctx, instance, portfolio, latest, output)
+	}
+	now := t.cfg.Now()
+	dispatches := make([]pendingDispatch, 0, len(output.Intents))
+	err := t.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for i, intent := range output.Intents {
+			attempt, err := nextDispatchAttempt(tx, instance.ID, latest.OpenTime, i)
+			if err != nil {
+				return err
+			}
+			cmd, err := tradeCommandFromIntent(instance.ID, latest.OpenTime, i, attempt, intent)
+			if err != nil {
+				return err
+			}
+			execution := store.SpotExecution{
+				ID:            fmt.Sprintf("exec-%s", cmd.ClientOrderID),
+				InstanceID:    instance.ID,
+				ClientOrderID: cmd.ClientOrderID,
+				Status:        store.ExecutionStatusPending,
+				Side:          cmd.Action,
+				Engine:        cmd.Engine,
+				LotType:       cmd.LotType,
+				Symbol:        cmd.Symbol,
+				Quantity:      intent.Quantity,
+				AmountUSDT:    cmd.AmountUSDT,
+				Price:         intent.Price,
+				Reason:        intent.Reason,
+				BarTime:       latest.OpenTime,
+			}
+			if err := tx.Create(&execution).Error; err != nil {
+				return err
+			}
+			payload, err := json.Marshal(execution)
+			if err != nil {
+				return err
+			}
+			if err := tx.Create(&store.AuditLog{ID: fmt.Sprintf("audit-%s", execution.ID), UserID: instance.UserID, Action: "spot_execution_pending", Payload: datatypes.JSON(payload), CreatedAt: now}).Error; err != nil {
+				return err
+			}
+			dispatches = append(dispatches, pendingDispatch{UserID: instance.UserID, ExecutionID: execution.ID, Command: cmd})
+		}
+		return nil
+	})
+	return dispatches, false, err
+}
+
+func (t *Ticker) persistTickState(ctx context.Context, instance store.StrategyInstance, portfolio store.PortfolioState, latest store.KLine, output strategy.StrategyOutput) error {
 	runtimeJSON, err := json.Marshal(output.Runtime)
 	if err != nil {
 		return err
@@ -168,34 +254,67 @@ func (t *Ticker) persistOutput(ctx context.Context, instance store.StrategyInsta
 		if err := tx.Model(&store.StrategyInstance{}).Where("id = ?", instance.ID).Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&store.EquitySnapshot{ID: fmt.Sprintf("snap-%s-%d", instance.ID, latest.OpenTime.Unix()), InstanceID: instance.ID, Time: latest.OpenTime, TotalAssets: output.Equity, PassiveBenchmark: latest.Close}).Error; err != nil {
+		return tx.Create(&store.EquitySnapshot{ID: fmt.Sprintf("snap-%s-%d", instance.ID, latest.OpenTime.Unix()), InstanceID: instance.ID, Time: latest.OpenTime, TotalAssets: output.Equity, PassiveBenchmark: latest.Close}).Error
+	})
+}
+
+func tradeCommandFromIntent(instanceID string, barTime time.Time, index int, attempt int64, intent strategy.Intent) (agentws.TradeCommand, error) {
+	cmd := agentws.TradeCommand{
+		ClientOrderID: fmt.Sprintf("%s-%s-%d-%d-%d", instanceID, agentws.EngineMicro, barTime.Unix(), index, attempt),
+		Engine:        agentws.EngineMicro,
+		Symbol:        intent.Symbol,
+		LotType:       agentws.LotTypeFloating,
+	}
+	switch strings.ToLower(intent.Side) {
+	case "buy":
+		cmd.Action = agentws.ActionBuy
+		cmd.AmountUSDT = intent.Quantity * intent.Price
+	case "sell":
+		cmd.Action = agentws.ActionSell
+		cmd.QtyAsset = intent.Quantity
+	default:
+		return agentws.TradeCommand{}, fmt.Errorf("unsupported intent side %q", intent.Side)
+	}
+	if err := agentws.ValidateTradeCommand(cmd); err != nil {
+		return agentws.TradeCommand{}, err
+	}
+	return cmd, nil
+}
+
+func nextDispatchAttempt(db *gorm.DB, instanceID string, barTime time.Time, index int) (int64, error) {
+	var count int64
+	prefix := fmt.Sprintf("%s-%s-%d-%d-", instanceID, agentws.EngineMicro, barTime.Unix(), index)
+	err := db.Model(&store.SpotExecution{}).
+		Where("instance_id = ? AND bar_time = ? AND client_order_id LIKE ?", instanceID, barTime, prefix+"%").
+		Count(&count).Error
+	return count + 1, err
+}
+
+func (t *Ticker) dispatchCommands(ctx context.Context, dispatches []pendingDispatch) error {
+	for _, dispatch := range dispatches {
+		if err := t.dispatcher.SendToAgent(dispatch.UserID, dispatch.Command); err != nil {
+			now := t.cfg.Now()
+			_ = t.db.WithContext(ctx).Model(&store.SpotExecution{}).Where("id = ? AND status = ?", dispatch.ExecutionID, store.ExecutionStatusPending).Updates(map[string]any{"status": store.ExecutionStatusFailed, "failure_reason": err.Error(), "filled_at": now}).Error
 			return err
 		}
-		for i, intent := range output.Intents {
-			execution := store.SpotExecution{
-				ID:         fmt.Sprintf("exec-%s-%d-%d", instance.ID, latest.OpenTime.Unix(), i),
-				InstanceID: instance.ID,
-				Status:     store.ExecutionStatusPending,
-				Side:       intent.Side,
-				Symbol:     intent.Symbol,
-				Quantity:   intent.Quantity,
-				Price:      intent.Price,
-				Reason:     intent.Reason,
-				BarTime:    latest.OpenTime,
-			}
-			if err := tx.Create(&execution).Error; err != nil {
-				return err
-			}
-			payload, err := json.Marshal(execution)
-			if err != nil {
-				return err
-			}
-			if err := tx.Create(&store.AuditLog{ID: fmt.Sprintf("audit-%s", execution.ID), UserID: instance.UserID, Action: "spot_execution_pending", Payload: datatypes.JSON(payload), CreatedAt: now}).Error; err != nil {
-				return err
-			}
+		sentAt := t.cfg.Now()
+		if err := t.db.WithContext(ctx).Model(&store.SpotExecution{}).Where("id = ?", dispatch.ExecutionID).Update("sent_at", sentAt).Error; err != nil {
+			return err
 		}
-		return nil
-	})
+		if err := t.writeAudit(ctx, dispatch.UserID, "spot_execution_sent", map[string]any{"clientOrderId": dispatch.Command.ClientOrderID}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Ticker) writeAudit(ctx context.Context, userID, action string, payload map[string]any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	return t.db.WithContext(ctx).Create(&store.AuditLog{ID: fmt.Sprintf("audit-%s-%d", action, now.UnixNano()), UserID: userID, Action: action, Payload: datatypes.JSON(raw), CreatedAt: now}).Error
 }
 
 func (t *Ticker) updateSystemRuntime(ctx context.Context, status string) error {

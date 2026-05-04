@@ -2,9 +2,9 @@
 
 中文 | [English](#english)
 
-QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当前仓库包含 Go SaaS 后端 Stage 2 和 React Web 前端，目标是通过 SaaS 控制面、策略实例管理、参数优化实验室、回测分析和本地执行端架构，逐步构建完整的量化交易平台。
+QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当前仓库包含 Go SaaS 后端 Stage 3、simulated LocalAgent 和 React Web 前端，目标是通过 SaaS 控制面、策略实例管理、参数优化实验室、回测分析和本地执行端架构，逐步构建完整的量化交易平台。
 
-> 当前后端 Stage 2 已跑通认证、实例管理、Dashboard、参数优化占位接口、回测占位接口、纯策略 `Step()` 内核和 SaaS 侧 Cron Tick；WebSocket Hub、LocalAgent、真实 GA、真实回测和交易所执行将在后续阶段补齐。
+> 当前后端 Stage 3 已跑通认证、实例管理、Dashboard、参数优化占位接口、回测占位接口、纯策略 `Step()` 内核、SaaS 侧 Cron Tick、Agent WebSocket Hub 和 simulated LocalAgent；真实 GA、真实回测和真实交易所执行将在后续阶段补齐。
 
 ## 技术栈
 
@@ -43,8 +43,11 @@ QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当�
 ```text
 .
 ├── cmd/
-│   └── saas/                  # SaaS 后端入口
+│   ├── saas/                  # SaaS 后端入口
+│   └── agent/                 # 本地执行端入口
 ├── internal/
+│   ├── agent/                 # LocalAgent 配置、WS 客户端、模拟交易所
+│   ├── protocol/              # SaaS 与 LocalAgent 共享 WebSocket 协议
 │   ├── quant/
 │   │   ├── market/            # KLine 降级为策略输入
 │   │   └── strategy/          # 纯策略 Step() 内核
@@ -55,8 +58,10 @@ QuantSaaS 是一个面向量化交易投资者的智能量化管理系统。当�
 │       ├── config/            # YAML/env 配置加载
 │       ├── engine/            # Cron scheduler 和实例 tick 编排
 │       ├── logging/           # Zap logger
-│       └── store/             # GORM models、AutoMigrate、seed
+│       ├── store/             # GORM models、AutoMigrate、seed
+│       └── ws/                # Agent WebSocket Hub
 ├── config.example.yaml        # 后端配置模板
+├── config.agent.example.yaml  # 本地执行端配置模板
 ├── go.mod
 ├── go.sum
 ├── 交易系统文档/              # 系统设计与分阶段实现文档
@@ -162,6 +167,23 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/auth/register \
   -d '{"email":"demo@quantsaas.local","password":"demo-password"}'
 ```
 
+## LocalAgent 启动
+
+先确认 SaaS 后端已启动，并且 `config.agent.yaml` 中的邮箱密码对应已注册用户。
+
+```bash
+cd "/Users/lewis/AI/量化交易"
+cp config.agent.example.yaml config.agent.yaml
+```
+
+启动 simulated LocalAgent：
+
+```bash
+go run ./cmd/agent -config config.agent.yaml
+```
+
+`config.agent.yaml` 只保存在本机，已被 `.gitignore` 忽略。当前 LocalAgent 使用内存模拟交易所，仅用于验证 WebSocket、command_ack、delta_report 和 SaaS 状态收敛闭环。
+
 ## 前端启动
 
 前端当前位于 worktree：
@@ -197,6 +219,7 @@ VITE_USE_MOCKS=true npm run dev -- --host 127.0.0.1
 ### System
 
 - `GET /api/v1/system/status`
+- `GET /ws/agent`
 
 ### Instances
 
@@ -229,14 +252,15 @@ cd "/Users/lewis/AI/量化交易"
 gofmt -w cmd internal
 go test ./...
 go build -o /tmp/quantsaas-saas ./cmd/saas
-rm /tmp/quantsaas-saas
+go build -o /tmp/quantsaas-agent ./cmd/agent
+rm /tmp/quantsaas-saas /tmp/quantsaas-agent
 find . -name "*.sql"
 ```
 
 期望：
 
 - 测试全部通过。
-- 后端可以构建。
+- SaaS 后端和 LocalAgent 都可以构建。
 - `find . -name "*.sql"` 没有输出。
 
 ## 开发阶段说明
@@ -245,10 +269,10 @@ find . -name "*.sql"
 
 - Stage 1：前端兼容 SaaS API MVP。
 - Stage 2：纯策略内核和 Cron Tick。
+- Stage 3：WebSocket Hub 和 simulated LocalAgent。
 
 ### 下一阶段
 
-- Stage 3：WebSocket Hub 和 LocalAgent。
 - Stage 4：真实 GA 进化与真实回测。
 
 ---
@@ -257,9 +281,9 @@ find . -name "*.sql"
 
 [中文](#quantsaas-量化交易系统) | English
 
-QuantSaaS is an intelligent quantitative trading management system for trading investors. This repository currently contains the Stage 2 Go SaaS backend and a React web frontend. The long-term goal is to build a complete quant trading platform with a SaaS control plane, strategy instance management, parameter optimization lab, backtesting, and a local execution agent architecture.
+QuantSaaS is an intelligent quantitative trading management system for trading investors. This repository currently contains the Stage 3 Go SaaS backend, a simulated LocalAgent, and a React web frontend. The long-term goal is to build a complete quant trading platform with a SaaS control plane, strategy instance management, parameter optimization lab, backtesting, and a local execution agent architecture.
 
-> The current backend Stage 2 supports authentication, instance management, dashboard snapshots, optimization placeholders, backtest placeholders, the pure strategy `Step()` engine, and SaaS-side cron ticks. The WebSocket hub, LocalAgent, real GA, real backtesting, and exchange execution will be implemented in later stages.
+> The current backend Stage 3 supports authentication, instance management, dashboard snapshots, optimization placeholders, backtest placeholders, the pure strategy `Step()` engine, SaaS-side cron ticks, the Agent WebSocket Hub, and a simulated LocalAgent. Real GA, real backtesting, and real exchange execution will be implemented in later stages.
 
 ## Tech Stack
 
@@ -298,8 +322,11 @@ QuantSaaS is an intelligent quantitative trading management system for trading i
 ```text
 .
 ├── cmd/
-│   └── saas/                  # SaaS backend entrypoint
+│   ├── saas/                  # SaaS backend entrypoint
+│   └── agent/                 # Local execution agent entrypoint
 ├── internal/
+│   ├── agent/                 # LocalAgent config, WS client, simulated exchange
+│   ├── protocol/              # Shared WebSocket protocol
 │   ├── quant/
 │   │   ├── market/            # Downgrades KLine data into strategy inputs
 │   │   └── strategy/          # Pure strategy Step() engine
@@ -310,8 +337,10 @@ QuantSaaS is an intelligent quantitative trading management system for trading i
 │       ├── config/            # YAML/env config loader
 │       ├── engine/            # Cron scheduler and instance tick orchestration
 │       ├── logging/           # Zap logger
-│       └── store/             # GORM models, AutoMigrate, seed data
+│       ├── store/             # GORM models, AutoMigrate, seed data
+│       └── ws/                # Agent WebSocket Hub
 ├── config.example.yaml        # Backend config template
+├── config.agent.example.yaml  # LocalAgent config template
 ├── go.mod
 ├── go.sum
 ├── 交易系统文档/              # System design and phased implementation docs
@@ -417,6 +446,23 @@ curl -s -X POST http://127.0.0.1:8080/api/v1/auth/register \
   -d '{"email":"demo@quantsaas.local","password":"demo-password"}'
 ```
 
+## Start the LocalAgent
+
+Make sure the SaaS backend is running and the email/password in `config.agent.yaml` belong to a registered user.
+
+```bash
+cd "/Users/lewis/AI/量化交易"
+cp config.agent.example.yaml config.agent.yaml
+```
+
+Start the simulated LocalAgent:
+
+```bash
+go run ./cmd/agent -config config.agent.yaml
+```
+
+`config.agent.yaml` stays local and is ignored by `.gitignore`. The current LocalAgent uses an in-memory simulated exchange to verify the WebSocket, command_ack, delta_report, and SaaS state convergence loop.
+
 ## Start the Frontend
 
 The frontend currently lives in a worktree:
@@ -452,6 +498,7 @@ To connect the Vite frontend to the real backend, proxy `/api` to `http://127.0.
 ### System
 
 - `GET /api/v1/system/status`
+- `GET /ws/agent`
 
 ### Instances
 
@@ -484,14 +531,15 @@ cd "/Users/lewis/AI/量化交易"
 gofmt -w cmd internal
 go test ./...
 go build -o /tmp/quantsaas-saas ./cmd/saas
-rm /tmp/quantsaas-saas
+go build -o /tmp/quantsaas-agent ./cmd/agent
+rm /tmp/quantsaas-saas /tmp/quantsaas-agent
 find . -name "*.sql"
 ```
 
 Expected results:
 
 - All tests pass.
-- The backend builds successfully.
+- Both the SaaS backend and LocalAgent build successfully.
 - `find . -name "*.sql"` prints no output.
 
 ## Development Stages
@@ -500,8 +548,8 @@ Expected results:
 
 - Stage 1: frontend-compatible SaaS API MVP.
 - Stage 2: pure strategy engine and cron ticks.
+- Stage 3: WebSocket Hub and simulated LocalAgent.
 
 ### Next
 
-- Stage 3: WebSocket Hub and LocalAgent.
 - Stage 4: real GA evolution and real backtesting.

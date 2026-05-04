@@ -17,6 +17,9 @@ const (
 	ExecutionStatusPending = "pending"
 	ExecutionStatusFilled  = "filled"
 	ExecutionStatusFailed  = "failed"
+
+	ExecutionEngineMacro = "MACRO"
+	ExecutionEngineMicro = "MICRO"
 )
 
 type User struct {
@@ -117,29 +120,51 @@ type SpotLot struct {
 }
 
 type SpotExecution struct {
-	ID         string `gorm:"primaryKey;size:64"`
-	InstanceID string `gorm:"index;not null;size:64"`
-	Status     string `gorm:"index;not null;size:32"`
-	Side       string `gorm:"not null;size:16"`
-	Symbol     string `gorm:"not null;size:32"`
-	Quantity   float64
-	Price      float64
-	Reason     string `gorm:"not null;size:160"`
-	BarTime    time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID            string `gorm:"primaryKey;size:64"`
+	InstanceID    string `gorm:"index;not null;size:64"`
+	ClientOrderID string `gorm:"uniqueIndex;not null;size:96"`
+	Status        string `gorm:"index;not null;size:32"`
+	Side          string `gorm:"not null;size:16"`
+	Engine        string `gorm:"not null;size:16"`
+	LotType       string `gorm:"not null;size:32"`
+	Symbol        string `gorm:"not null;size:32"`
+	Quantity      float64
+	AmountUSDT    float64
+	Price         float64
+	Reason        string `gorm:"not null;size:160"`
+	FailureReason string `gorm:"size:255"`
+	BarTime       time.Time
+	AckedAt       *time.Time
+	SentAt        *time.Time
+	FilledAt      *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type TradeRecord struct {
-	ID         string `gorm:"primaryKey;size:64"`
-	InstanceID string `gorm:"index;not null;size:64"`
-	Side       string `gorm:"not null;size:16"`
-	Symbol     string `gorm:"not null;size:32"`
-	Quantity   float64
-	Price      float64
-	Fee        float64
-	ExecutedAt time.Time
-	CreatedAt  time.Time
+	ID            string `gorm:"primaryKey;size:64"`
+	InstanceID    string `gorm:"index;not null;size:64"`
+	ClientOrderID string `gorm:"index;not null;size:96"`
+	Side          string `gorm:"not null;size:16"`
+	Engine        string `gorm:"not null;size:16"`
+	LotType       string `gorm:"not null;size:32"`
+	Symbol        string `gorm:"not null;size:32"`
+	Quantity      float64
+	Price         float64
+	Fee           float64
+	ExecutedAt    time.Time
+	CreatedAt     time.Time
+}
+
+type AgentRuntime struct {
+	ID              string `gorm:"primaryKey;size:64"`
+	UserID          string `gorm:"uniqueIndex;not null;size:64"`
+	AgentOnline     bool
+	APIConfigured   bool
+	AgentVersion    string `gorm:"not null;size:64"`
+	LastHeartbeatAt time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 type SystemRuntime struct {
@@ -212,6 +237,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&SpotLot{},
 		&SpotExecution{},
 		&TradeRecord{},
+		&AgentRuntime{},
 		&SystemRuntime{},
 		&EvolutionTask{},
 		&GeneRecord{},

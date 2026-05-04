@@ -17,6 +17,7 @@ import (
 	"quantsaas/internal/saas/engine"
 	"quantsaas/internal/saas/logging"
 	"quantsaas/internal/saas/store"
+	"quantsaas/internal/saas/ws"
 )
 
 func main() {
@@ -45,17 +46,19 @@ func main() {
 	}
 	defer redisClient.Close()
 
+	jwtManager := auth.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, time.Duration(cfg.JWT.ExpiresHours)*time.Hour)
+	hub := ws.NewHub(db, jwtManager, logger)
+
 	var scheduler *engine.Scheduler
 	if cfg.Engine.Enabled {
-		scheduler, err = engine.NewScheduler(db, engine.Config{Enabled: cfg.Engine.Enabled, CronSpec: cfg.Engine.CronSpec, BarIntervalSeconds: cfg.Engine.BarIntervalSeconds, SeedBars: cfg.Engine.SeedBars}, logger)
+		scheduler, err = engine.NewScheduler(db, engine.Config{Enabled: cfg.Engine.Enabled, CronSpec: cfg.Engine.CronSpec, BarIntervalSeconds: cfg.Engine.BarIntervalSeconds, SeedBars: cfg.Engine.SeedBars}, logger, hub)
 		if err != nil {
 			logger.Fatal("create engine scheduler", zap.Error(err))
 		}
 		scheduler.Start()
 	}
 
-	jwtManager := auth.NewManager(cfg.JWT.Secret, cfg.JWT.Issuer, time.Duration(cfg.JWT.ExpiresHours)*time.Hour)
-	server := api.NewServer(cfg, db, redisClient, jwtManager, logger)
+	server := api.NewServer(cfg, db, redisClient, jwtManager, logger, hub)
 	httpServer := &http.Server{Addr: cfg.Addr(), Handler: server.Router()}
 
 	go func() {
@@ -73,6 +76,9 @@ func main() {
 	defer cancel()
 	if scheduler != nil {
 		scheduler.Stop(ctx)
+	}
+	if err := hub.Close(ctx); err != nil {
+		logger.Error("hub shutdown failed", zap.Error(err))
 	}
 	if err := httpServer.Shutdown(ctx); err != nil {
 		logger.Error("server shutdown failed", zap.Error(err))

@@ -16,9 +16,9 @@ type Scheduler struct {
 	wg     sync.WaitGroup
 }
 
-func NewScheduler(db *gorm.DB, cfg Config, logger *zap.Logger) (*Scheduler, error) {
+func NewScheduler(db *gorm.DB, cfg Config, logger *zap.Logger, dispatchers ...Dispatcher) (*Scheduler, error) {
 	cfg = cfg.normalized()
-	ticker := NewTicker(db, cfg, logger)
+	ticker := NewTicker(db, cfg, logger, dispatchers...)
 	scheduler := &Scheduler{
 		cron:   cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger))),
 		ticker: ticker,

@@ -1,1 +1,4 @@
 .worktrees/
+.claude/
+config.yaml
+config.agent.yaml
